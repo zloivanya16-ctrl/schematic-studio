@@ -2,8 +2,7 @@ import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {gunzipSync,unzipSync} from 'fflate'
 import {decode} from './schematics.js'
-import {overview,detail} from './regions.js'
-import {modelLibrary,buildGeometry,dispose,tick,DetailLimit} from './geometry.js'
+import {modelLibrary,buildGeometry,dispose,tick} from './geometry.js'
 
 const $=id=>document.getElementById(id)
 const original=document.documentElement.outerHTML
@@ -21,7 +20,6 @@ function notice(s,error=false) {
 let active=null, busy=false, flight=false, textureName='', textureURL=''
 let renderer,camera,orbit,scene,grid,materials,library,defaultURL
 let keys=new Set(), lastFrame=0, gridSize=1, dirty=true
-let picking=false
 const changed=()=>{dirty=true}
 const coarse=matchMedia('(pointer:coarse)').matches
 const demo=JSON.parse($('project').textContent)
@@ -93,16 +91,6 @@ function configureControls() {
   const canvas=$('canvas')
   let drag=null
   canvas.addEventListener('pointerdown',e=>{
-    if(!picking||busy) return
-    e.stopImmediatePropagation()
-    const rect=canvas.getBoundingClientRect()
-    const mouse=new T.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height)
-    const ray=new T.Raycaster()
-    ray.setFromCamera(mouse,camera)
-    const hit=ray.intersectObject(active.group)[0]
-    if(hit) work(()=>showArea(hit.point.x,hit.point.z))
-  },true)
-  canvas.addEventListener('pointerdown',e=>{
     $('menu').hidden=true
     $('settings').setAttribute('aria-expanded','false')
     if(flight && !drag) {
@@ -134,14 +122,6 @@ function configureControls() {
   $('fly').onclick=()=>setMode(true)
   $('orbit').onclick=()=>setMode(false)
   $('home').onclick=frame
-  $('section').onclick=()=>{
-    if(busy) return
-    if(active.region) {showOverview();return}
-    picking=!picking
-    if(picking) setMode(false)
-    $('section').textContent=picking?'Отмена':'Выбрать участок'
-    notice(picking?'Нажми на постройку, чтобы открыть участок 96 × 96 блоков.':'')
-  }
 }
 function useTexture(image) {
   const map=new T.Texture(image)
@@ -176,63 +156,15 @@ async function work(job) {
   } finally {busyState(false)}
 }
 
-async function showArea(x,z,span=96) {
-  picking=false
-  const piece=detail(active.source,x,z,span)
-  notice('Открываем участок…')
-  let result
-  try {
-    result=await buildGeometry(piece,library,materials,n=>notice('Открываем участок · '+n+' %'))
-  } catch(error) {
-    if(error instanceof DetailLimit && span>12) return showArea(x,z,span/2)
-    throw error
-  }
-  scene.remove(active.group)
-  active.group=result.group
-  active.group.position.fromArray(piece.origin)
-  scene.add(active.group)
-  active.region=[x,z]
-  $('section').textContent='Вся схема'
-  $('stats').textContent='Участок '+piece.size[0]+' × '+piece.size[2]+'  ·  '+result.count.toLocaleString('ru-RU')+' блоков'
-  frame()
-  notice('')
-}
-function showOverview() {
-  scene.remove(active.group)
-  dispose(active.group)
-  active.group=active.overviewGroup
-  scene.add(active.group)
-  active.region=null
-  $('stats').textContent=active.description
-  $('section').textContent='Выбрать участок'
-  frame()
-}
-async function load(bytes,name,view,region) {
+async function load(bytes,name,view) {
   notice('Читаем схему…')
   await tick()
   const decoded=await decode(bytes)
   notice('Строим 3D-сцену…')
   await tick()
-  let large=decoded.voxels.length>18_000_000
-  const prepareOverview=()=>overview(decoded,n=>notice('Готовим общий вид · '+n+' %'))
-  const render=model=>buildGeometry(model,library,materials,n=>notice('Строим 3D-сцену · '+n+' %'))
-  let model=large?await prepareOverview():decoded
-  let result
-  try {
-    result=await render(model)
-  } catch(error) {
-    if(large || !(error instanceof DetailLimit)) throw error
-    large=true
-    model=await prepareOverview()
-    result=await render(model)
-  }
-  if(large) result.group.scale.setScalar(model.step)
-  if(active?.region) dispose(active.overviewGroup)
+  const result=await buildGeometry(decoded,library,materials,n=>notice('Строим всю схему · '+n+' %'))
   if(active) {scene.remove(active.group);dispose(active.group)}
-  active={...result,size:decoded.size,bytes,name,source:large?decoded:null,overviewGroup:large?result.group:null}
-  picking=false
-  $('section').hidden=!large
-  $('section').textContent='Выбрать участок'
+  active={...result,size:decoded.size,bytes,name}
   scene.add(result.group)
   $('welcome').hidden=true
   document.body.classList.remove('empty')
@@ -245,13 +177,10 @@ async function load(bytes,name,view,region) {
   scene.add(grid)
   $('name').textContent=name.replace(/\.(litematic|schem)$/i,'')
   $('format').textContent=name.split('.').pop().toUpperCase()
-  $('stats').textContent=decoded.size.join(' × ')+'  ·  '+(model.count??result.count).toLocaleString('ru-RU')+' блоков'
-  if(large) $('stats').textContent+='  ·  общий вид 1:'+model.step
+  $('stats').textContent=decoded.size.join(' × ')+'  ·  '+result.count.toLocaleString('ru-RU')+' блоков'
   if(result.unknown.length) $('stats').textContent+='  ·  упрощено типов: '+result.unknown.length
   $('stats').title=result.unknown.join('\n')
-  active.description=$('stats').textContent
   frame()
-  if(large && Array.isArray(region) && region.length===2 && region.every(Number.isFinite)) await showArea(...region)
   if(view && [view.pos,view.target,view.rot].every(a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite))) {
     camera.position.fromArray(view.pos)
     orbit.target.fromArray(view.target)
@@ -320,7 +249,7 @@ function save() {
   if(!active || busy) return
   const template=new DOMParser().parseFromString(original,'text/html')
   const rotation=new T.Euler().setFromQuaternion(camera.quaternion,'YXZ')
-  const project={name:active.name,bytes:to64(active.bytes),region:active.region,view:{pos:camera.position.toArray(),
+  const project={name:active.name,bytes:to64(active.bytes),view:{pos:camera.position.toArray(),
     target:orbit.target.toArray(),rot:[rotation.x,rotation.y,rotation.z],fly:flight},textureURL,textureName}
   template.getElementById('project').textContent=JSON.stringify(project).replace(/</g,'\\u003c')
   template.title=active.name+' · Мастерская схем'
@@ -364,7 +293,7 @@ async function start() {
   window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('stage').classList.remove('drag')})
   window.addEventListener('drop',e=>{e.preventDefault();$('stage').classList.remove('drag');openFile(e.dataTransfer.files[0])})
   if(demo.bytes) {
-    await work(()=>load(from64(demo.bytes),demo.name,demo.view,demo.region))
+    await work(()=>load(from64(demo.bytes),demo.name,demo.view))
   } else {
     document.body.classList.add('empty')
     $('welcome').hidden=false
