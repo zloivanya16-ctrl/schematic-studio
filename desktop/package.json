@@ -1,0 +1,45 @@
+{
+  "name": "schematic-studio",
+  "version": "1.0.4",
+  "private": true,
+  "description": "Локальный 3D-просмотрщик схем Minecraft Java",
+  "author": "Мастерская схем",
+  "main": "main.cjs",
+  "scripts": {
+    "dist": "node prepare.cjs && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "local.schematicstudio.viewer",
+    "productName": "Мастерская схем",
+    "artifactName": "Schematic-Studio-Setup-x64.${ext}",
+    "files": [
+      "main.cjs",
+      "index.html",
+      "studio.ico"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "studio.ico",
+      "executableName": "SchematicStudio"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "include": "shortcut-options.nsh",
+      "shortcutName": "Мастерская схем",
+      "installerLanguages": [
+        "ru",
+        "en"
+      ],
+      "runAfterFinish": false
+    }
+  }
+}
